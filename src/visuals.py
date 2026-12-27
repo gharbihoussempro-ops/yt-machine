@@ -26,13 +26,18 @@ def _hex2rgb(s: str) -> tuple[int, int, int]:
     return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore
 
 
-def _fetch_pixabay_image(query: str) -> Image.Image | None:
+def _fetch_pixabay_image(query: str, seed: int = 0) -> Image.Image | None:
     """Télécharge une photo verticale depuis Pixabay (sans stocker dans le repo)."""
-    api_key = os.environ.get("PIXABAY_API_KEY")
-    if not api_key or not query:
+    api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not api_key:
+        print("[Visuals] PIXABAY_API_KEY absente -> utilisation du dégradé.")
+        return None
+    if not query:
+        print("[Visuals] Requête vide -> utilisation du dégradé.")
         return None
 
     try:
+        print(f"[Visuals] Recherche Pixabay pour : {query!r}")
         params = urllib.parse.urlencode({
             "key": api_key,
             "q": query,
@@ -42,29 +47,40 @@ def _fetch_pixabay_image(query: str) -> Image.Image | None:
             "safesearch": "true",
         })
         url = f"https://pixabay.com/api/?{params}"
-        req = urllib.request.Request(url, headers={"User-Agent": "yt-machine/1.0"})
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; yt-machine/1.0)"}
+        )
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
 
         hits = data.get("hits", [])
         if not hits:
+            print("[Visuals] Aucun résultat Pixabay -> dégradé.")
             return None
 
-        # Prend une image parmi les premiers résultats selon le hasard pour varier
-        img_url = random.choice(hits[:3]).get("largeImageURL") or hits[0].get("webformatURL")
+        # Choix stable mais varié selon le seed du jour
+        idx = seed % len(hits)
+        chosen = hits[idx]
+        img_url = chosen.get("largeImageURL") or chosen.get("webformatURL")
         if not img_url:
             return None
 
-        req_img = urllib.request.Request(img_url, headers={"User-Agent": "yt-machine/1.0"})
+        req_img = urllib.request.Request(
+            img_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; yt-machine/1.0)"}
+        )
         with urllib.request.urlopen(req_img, timeout=20) as resp_img:
             img_bytes = resp_img.read()
 
         img = Image.open(BytesIO(img_bytes)).convert("RGB")
-        # Recadrage centré propre en 1080x1920 (sans déformer)
-        img = ImageOps.fit(img, (W, H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        # Compatible toutes versions de Pillow (évite Image.Resampling)
+        resample = getattr(Image, "LANCZOS", Image.BICUBIC)
+        img = ImageOps.fit(img, (W, H), method=resample, centering=(0.5, 0.5))
+        print(f"[Visuals] Image Pixabay chargée ({W}x{H}).")
         return img
     except Exception as e:
-        print(f"[Pixabay] Impossible de récupérer une image ({e}) — retour au dégradé.")
+        print(f"[Visuals] Erreur Pixabay ({e}) -> retour au dégradé.")
         return None
 
 
@@ -93,26 +109,34 @@ def _build_gradient_base(cfg: dict) -> Image.Image:
 def render_background(cfg: dict, out: Path, seed: int = 0, topic: str | None = None) -> Path:
     pal = cfg["palette"]
 
-    # 1) Essayer de récupérer une image Pixabay si activé et clé présente
-    query = topic or cfg.get("topic") or cfg.get("title") or cfg.get("pixabay_query") or "vintage history"
+    # Cherche un sujet dans cfg ou utilise un mot-clé par défaut
+    query = (
+        topic
+        or cfg.get("topic")
+        or cfg.get("title")
+        or cfg.get("pixabay_query")
+        or cfg.get("niche")
+        or "history vintage"
+    )
+
     pix_img = None
     if cfg.get("use_pixabay", True):
-        pix_img = _fetch_pixabay_image(str(query))
+        pix_img = _fetch_pixabay_image(str(query), seed=seed)
 
     if pix_img is not None:
-        # Assombrir légèrement pour que les sous-titres blancs restent lisibles
-        img = ImageEnhance.Brightness(pix_img).enhance(0.55)
+        # Assombrit un peu la photo pour que les sous-titres blancs restent lisibles
+        img = ImageEnhance.Brightness(pix_img).enhance(0.58)
         img = img.convert("RGBA")
     else:
-        # Fallback : dégradé d'origine
         img = _build_gradient_base(cfg).convert("RGBA")
 
-    # 2) Ajout des particules bokeh
+    # Ajout des particules bokeh (moins nombreuses si photo pour ne pas surcharger)
     rng = random.Random(seed)
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     accent = _hex2rgb(pal["accent"])
-    for _ in range(int(cfg.get("bokeh", 24))):
+    n_bokeh = int(cfg.get("bokeh", 24)) if pix_img is None else max(8, int(cfg.get("bokeh", 24)) // 3)
+    for _ in range(n_bokeh):
         r = rng.randint(60, 260)
         x = rng.randint(-r, W + r)
         y = rng.randint(-r, H + r)
@@ -123,12 +147,12 @@ def render_background(cfg: dict, out: Path, seed: int = 0, topic: str | None = N
     layer = layer.filter(ImageFilter.GaussianBlur(60))
     img = Image.alpha_composite(img, layer)
 
-    # 3) Vignettage (plus fort si photo pour garder le texte lisible)
+    # Vignettage
     vig = Image.new("L", (W, H), 0)
     dv = ImageDraw.Draw(vig)
     dv.ellipse([-W * 0.25, -H * 0.18, W * 1.25, H * 1.18], fill=255)
     vig = vig.filter(ImageFilter.GaussianBlur(220))
-    black_alpha = 150 if pix_img is not None else 115
+    black_alpha = 145 if pix_img is not None else 115
     black = Image.new("RGBA", (W, H), (0, 0, 0, black_alpha))
     img = Image.composite(img, Image.alpha_composite(img, black), vig)
 
