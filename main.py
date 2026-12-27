@@ -51,8 +51,12 @@ def run() -> dict:
     font_conf = (fp, int(cfg.get("caption_size", 92)))
 
     with step("visuals", "Render background + caption cards (Pillow)"):
-        bg = visuals.render_background(cfg, work / "bg.png",
-                                       seed=rng.randint(1, 10**6))
+        bg = visuals.render_background(
+            cfg,
+            work / "bg.png",
+            seed=rng.randint(1, 10**6),
+            topic=script["title"],
+        )
         pngs, times = [], []
         for i, ch in enumerate(chunks):
             p = visuals.render_caption(cfg, ch["text"],
