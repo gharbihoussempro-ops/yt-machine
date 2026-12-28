@@ -18,19 +18,19 @@ visibility: public               # public | private (private = review before it 
 category_id: "27"                # Education
 
 # ── Voice (free neural voice — no key, no account) ──────────────
-voice: "en-US-GuyNeural"
-voice_rate: "+2%"
+voice: "en-US-AndrewMultilingualNeural"
+voice_rate: "-4%"
 
 # ── Look & feel ─────────────────────────────────────────────────
 caption_font: "Anton"
-caption_size: 92
+caption_size: 82
 palette:
   bg_top: "#070b1a"
   bg_mid: "#12224e"
   bg_bottom: "#1b357a"
   accent: "#f6c453"              # caption highlight color
   text: "#ffffff"
-bokeh: 26                        # floating light dots on the background
+bokeh: 4                         # floating light dots (kept minimal for photo backgrounds)
 
 # ── Metadata ────────────────────────────────────────────────────
 hashtags: ["#facts", "#didyouknow", "#shorts", "#mindblown", "#amazingfacts"]
