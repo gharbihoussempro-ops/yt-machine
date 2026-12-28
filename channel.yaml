@@ -23,7 +23,7 @@ voice_rate: "-4%"
 
 # ── Look & feel ─────────────────────────────────────────────────
 caption_font: "Anton"
-caption_size: 82
+caption_size: 66
 palette:
   bg_top: "#070b1a"
   bg_mid: "#12224e"
