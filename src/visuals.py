@@ -1,19 +1,8 @@
-"""Visuals — background + caption PNGs, all rendered locally with Pillow.
-
-Image lookup order (lightweight, no extra dependencies):
-  1. Wikipedia page image (exact subject match, e.g. "Banana" -> bananas)
-  2. Pixabay top relevant photo (no random shuffle)
-  3. Filtered Wikimedia Commons photo
-  4. Local gradient fallback
-
-Caption chunks render as transparent PNGs, overlaid by ffmpeg with
-`enable=between(t,start,end)`.
-"""
+"""Visuals — background + caption PNGs + Subscribe badge, rendered with Pillow."""
 from __future__ import annotations
 
 import json
 import os
-import random
 import re
 import urllib.parse
 import urllib.request
@@ -127,7 +116,6 @@ def _wikipedia_image(query: str) -> Image.Image | None:
     )
     try:
         candidates = [query.strip(), query.strip().title()]
-        # Essai 1 : titre exact
         for title in dict.fromkeys(candidates):
             t = urllib.parse.quote(title)
             url = (
@@ -147,7 +135,6 @@ def _wikipedia_image(query: str) -> Image.Image | None:
                         print(f"[Visuals] Image Wikipédia trouvée pour {query!r} (page: {page.get('title')})")
                         return img
 
-        # Essai 2 : recherche Wikipédia si le titre exact n'existe pas
         q = urllib.parse.quote(query)
         url = (
             "https://en.wikipedia.org/w/api.php?action=query"
@@ -172,7 +159,7 @@ def _wikipedia_image(query: str) -> Image.Image | None:
 
 
 def _pixabay_image(query: str) -> Image.Image | None:
-    """Photos réelles via Pixabay — SANS mélange aléatoire, ordre de pertinence gardé."""
+    """Photos réelles via Pixabay — ordre de pertinence conservé."""
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
         print("[Visuals] PIXABAY_API_KEY absente.")
@@ -196,7 +183,6 @@ def _pixabay_image(query: str) -> Image.Image | None:
             print(f"[Visuals] Pixabay : aucun résultat pour {query!r}")
             return None
 
-        # IMPORTANT : on garde l'ordre de pertinence de Pixabay (pas de shuffle)
         for h in hits[:3]:
             img_url = h.get("largeImageURL") or h.get("webformatURL")
             if img_url:
@@ -274,7 +260,6 @@ def render_background(cfg: dict, out: Path, seed: int = 0, topic: str | None = N
     query = _clean_query(str(topic or cfg.get("topic") or cfg.get("title") or "science"))
     print(f"[Visuals] Recherche image pour : {query!r}")
 
-    # 1) Wikipédia (exact) -> 2) Pixabay (ordre pertinent) -> 3) Wikimedia filtré -> 4) dégradé
     img = (
         _wikipedia_image(query)
         or _pixabay_image(query)
@@ -282,10 +267,8 @@ def render_background(cfg: dict, out: Path, seed: int = 0, topic: str | None = N
         or _fallback_gradient(cfg)
     )
 
-    # Léger contraste
     img = ImageEnhance.Contrast(img).enhance(1.05).convert("RGBA")
 
-    # Dégradé sombre uniquement dans la moitié basse pour la lisibilité des sous-titres
     grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     gp = grad.load()
     start_y = int(H * 0.45)
@@ -315,8 +298,54 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> list[str]:
     return lines
 
 
+def _draw_subscribe_badge(img: Image.Image, font_path) -> None:
+    """Dessine un bouton SUBSCRIBE rouge avec cloche blanche (sans emoji)."""
+    d = ImageDraw.Draw(img)
+    badge_w = 410
+    badge_h = 76
+    cx = W // 2
+    cy = int(H * 0.80)
+    x0, y0 = cx - badge_w // 2, cy - badge_h // 2
+    x1, y1 = x0 + badge_w, y0 + badge_h
+
+    # Ombre légère sous le bouton
+    d.rounded_rectangle(
+        [x0 + 2, y0 + 6, x1 + 2, y1 + 6],
+        radius=badge_h // 2,
+        fill=(0, 0, 0, 130),
+    )
+
+    # Pilule rouge YouTube + contour blanc
+    d.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=badge_h // 2,
+        fill=(230, 33, 23, 250),
+        outline=(255, 255, 255, 255),
+        width=4,
+    )
+
+    # Cloche vectorielle à gauche
+    bell_color = (255, 255, 255, 255)
+    icon_cx = x0 + 56
+    icon_cy = cy
+    d.pieslice([icon_cx - 15, icon_cy - 20, icon_cx + 15, icon_cy + 10], 180, 360, fill=bell_color)
+    d.rectangle([icon_cx - 15, icon_cy - 5, icon_cx + 15, icon_cy + 7], fill=bell_color)
+    d.rectangle([icon_cx - 20, icon_cy + 7, icon_cx + 20, icon_cy + 12], fill=bell_color)
+    d.ellipse([icon_cx - 5, icon_cy + 12, icon_cx + 5, icon_cy + 21], fill=bell_color)
+
+    # Texte SUBSCRIBE
+    sub_font = _load_font(font_path, 34)
+    label = "SUBSCRIBE"
+    tw = d.textlength(label, font=sub_font)
+    tx = icon_cx + 26 + ((x1 - (icon_cx + 26) - tw) // 2) - 6
+    ty = cy - 21
+
+    d.text((tx + 2, ty + 2), label, font=sub_font, fill=(0, 0, 0, 200))
+    d.text((tx, ty), label, font=sub_font, fill=(255, 255, 255, 255))
+
+
 def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
-    """Sous-titre propre : max 3 lignes, contour net noir, taille auto-ajustée."""
+    """Sous-titre propre + bouton SUBSCRIBE permanent."""
     font_path, base_size = from_config
     clean = _clean_text(text).upper()
     pal = cfg["palette"]
@@ -337,7 +366,7 @@ def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
 
     line_h = int(size * 1.18)
     total_h = line_h * len(lines)
-    y = int(H * 0.63) - total_h // 2
+    y = int(H * 0.62) - total_h // 2
     stroke_w = max(3, size // 12)
 
     for line in lines:
@@ -359,6 +388,9 @@ def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
         radius=5,
         fill=_hex2rgb(pal["accent"]) + (255,),
     )
+
+    # Ajout du bouton SUBSCRIBE sous les sous-titres
+    _draw_subscribe_badge(img, font_path)
 
     img.save(out)
     return out
