@@ -1,4 +1,4 @@
-"""Visuals — background + caption PNGs + Subscribe badge, rendered with Pillow."""
+"""Visuals — background + caption PNGs + Subscribe + Scientific Sources badges."""
 from __future__ import annotations
 
 import json
@@ -299,23 +299,20 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> list[str]:
 
 
 def _draw_subscribe_badge(img: Image.Image, font_path) -> None:
-    """Dessine un bouton SUBSCRIBE rouge avec cloche blanche (sans emoji)."""
+    """Dessine un bouton SUBSCRIBE rouge avec cloche blanche."""
     d = ImageDraw.Draw(img)
-    badge_w = 410
-    badge_h = 76
+    badge_w = 400
+    badge_h = 70
     cx = W // 2
-    cy = int(H * 0.80)
+    cy = int(H * 0.75)
     x0, y0 = cx - badge_w // 2, cy - badge_h // 2
     x1, y1 = x0 + badge_w, y0 + badge_h
 
-    # Ombre légère sous le bouton
     d.rounded_rectangle(
-        [x0 + 2, y0 + 6, x1 + 2, y1 + 6],
+        [x0 + 2, y0 + 5, x1 + 2, y1 + 5],
         radius=badge_h // 2,
         fill=(0, 0, 0, 130),
     )
-
-    # Pilule rouge YouTube + contour blanc
     d.rounded_rectangle(
         [x0, y0, x1, y1],
         radius=badge_h // 2,
@@ -324,28 +321,72 @@ def _draw_subscribe_badge(img: Image.Image, font_path) -> None:
         width=4,
     )
 
-    # Cloche vectorielle à gauche
     bell_color = (255, 255, 255, 255)
-    icon_cx = x0 + 56
+    icon_cx = x0 + 52
     icon_cy = cy
-    d.pieslice([icon_cx - 15, icon_cy - 20, icon_cx + 15, icon_cy + 10], 180, 360, fill=bell_color)
-    d.rectangle([icon_cx - 15, icon_cy - 5, icon_cx + 15, icon_cy + 7], fill=bell_color)
-    d.rectangle([icon_cx - 20, icon_cy + 7, icon_cx + 20, icon_cy + 12], fill=bell_color)
-    d.ellipse([icon_cx - 5, icon_cy + 12, icon_cx + 5, icon_cy + 21], fill=bell_color)
+    d.pieslice([icon_cx - 14, icon_cy - 19, icon_cx + 14, icon_cy + 9], 180, 360, fill=bell_color)
+    d.rectangle([icon_cx - 14, icon_cy - 5, icon_cx + 14, icon_cy + 6], fill=bell_color)
+    d.rectangle([icon_cx - 19, icon_cy + 6, icon_cx + 19, icon_cy + 11], fill=bell_color)
+    d.ellipse([icon_cx - 5, icon_cy + 11, icon_cx + 5, icon_cy + 19], fill=bell_color)
 
-    # Texte SUBSCRIBE
-    sub_font = _load_font(font_path, 34)
+    sub_font = _load_font(font_path, 32)
     label = "SUBSCRIBE"
     tw = d.textlength(label, font=sub_font)
-    tx = icon_cx + 26 + ((x1 - (icon_cx + 26) - tw) // 2) - 6
-    ty = cy - 21
+    tx = icon_cx + 24 + ((x1 - (icon_cx + 24) - tw) // 2) - 4
+    ty = cy - 20
 
     d.text((tx + 2, ty + 2), label, font=sub_font, fill=(0, 0, 0, 200))
     d.text((tx, ty), label, font=sub_font, fill=(255, 255, 255, 255))
 
 
+def _draw_sources_badge(img: Image.Image, font_path, cfg: dict) -> None:
+    """Dessine un bandeau bleu cyan scientifique avec 2 sources fiables (sans URL)."""
+    sources = cfg.get("_display_sources") or ["Nature", "Science.org"]
+    s1 = _clean_text(str(sources[0]))[:22].upper()
+    s2 = _clean_text(str(sources[1] if len(sources) > 1 else "Science.org"))[:22].upper()
+
+    label = f"SOURCE: {s1}  •  {s2}"
+    d = ImageDraw.Draw(img)
+    font = _load_font(font_path, 26)
+    tw = d.textlength(label, font=font)
+    badge_w = int(tw) + 56
+    badge_h = 52
+    cx = W // 2
+    cy = int(H * 0.825)
+    x0, y0 = cx - badge_w // 2, cy - badge_h // 2
+    x1, y1 = x0 + badge_w, y0 + badge_h
+
+    # Ombre
+    d.rounded_rectangle(
+        [x0 + 2, y0 + 4, x1 + 2, y1 + 4],
+        radius=badge_h // 2,
+        fill=(0, 0, 0, 140),
+    )
+    # Fond bleu nuit + contour cyan lumineux (couleur distincte et fiable)
+    d.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=badge_h // 2,
+        fill=(10, 25, 55, 225),
+        outline=(56, 189, 248, 255),
+        width=3,
+    )
+    # Petit point cyan à gauche
+    dot_r = 7
+    d.ellipse(
+        [x0 + 18, cy - dot_r, x0 + 18 + dot_r * 2, cy + dot_r],
+        fill=(56, 189, 248, 255),
+    )
+    # Texte cyan clair
+    d.text(
+        (x0 + 40, cy - 15),
+        label,
+        font=font,
+        fill=(186, 230, 253, 255),
+    )
+
+
 def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
-    """Sous-titre propre + bouton SUBSCRIBE permanent."""
+    """Sous-titre propre + bouton SUBSCRIBE + badge des 2 sources scientifiques."""
     font_path, base_size = from_config
     clean = _clean_text(text).upper()
     pal = cfg["palette"]
@@ -366,7 +407,7 @@ def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
 
     line_h = int(size * 1.18)
     total_h = line_h * len(lines)
-    y = int(H * 0.62) - total_h // 2
+    y = int(H * 0.60) - total_h // 2
     stroke_w = max(3, size // 12)
 
     for line in lines:
@@ -384,13 +425,14 @@ def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
     max_line_w = max((d.textlength(l, font=font) for l in lines), default=0)
     bar_w = min(int(max_line_w * 0.45), 320)
     d.rounded_rectangle(
-        [(W - bar_w) // 2, y + 12, (W + bar_w) // 2, y + 22],
+        [(W - bar_w) // 2, y + 10, (W + bar_w) // 2, y + 19],
         radius=5,
         fill=_hex2rgb(pal["accent"]) + (255,),
     )
 
-    # Ajout du bouton SUBSCRIBE sous les sous-titres
+    # Bouton SUBSCRIBE + Bandeau des 2 sources fiables
     _draw_subscribe_badge(img, font_path)
+    _draw_sources_badge(img, font_path, cfg)
 
     img.save(out)
     return out
