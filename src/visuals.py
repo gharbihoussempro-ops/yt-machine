@@ -1,7 +1,11 @@
 """Visuals — background + caption PNGs, all rendered locally with Pillow.
 
-Design: vertical 1080x1920, Pixabay photo in priority (then Wikimedia filtered,
-then gradient fallback), clean bottom shade for caption readability.
+Image lookup order (lightweight, no extra dependencies):
+  1. Wikipedia page image (exact subject match, e.g. "Banana" -> bananas)
+  2. Pixabay top relevant photo (no random shuffle)
+  3. Filtered Wikimedia Commons photo
+  4. Local gradient fallback
+
 Caption chunks render as transparent PNGs, overlaid by ffmpeg with
 `enable=between(t,start,end)`.
 """
@@ -61,7 +65,7 @@ def _singularize(word: str) -> str:
 
 
 def _clean_query(text: str) -> str:
-    """Extrait un mot-clé visuel court et précis (ex: 'banana') pour la recherche photo."""
+    """Extrait 1 ou 2 mots-clés visuels précis pour la recherche d'image."""
     stopwords = {
         "the", "of", "in", "to", "a", "an", "and", "or", "for", "with", "on",
         "is", "are", "aren", "isn", "was", "were", "wasn", "weren", "be",
@@ -69,11 +73,17 @@ def _clean_query(text: str) -> str:
         "will", "never", "believe", "shocking", "secret", "secrets",
         "fact", "facts", "did", "know", "shorts", "actually", "really",
         "botanically", "but", "not", "no", "yes", "can", "could", "would",
+        "have", "has", "had", "more", "most", "than", "every", "each",
         "le", "la", "les", "un", "une", "des", "de", "du", "et", "ou",
         "en", "ce", "cette", "ces", "qui", "que", "quoi", "dont", "où",
-        "est", "sont", "pas", "incroyable", "histoire", "sont", "mais",
+        "est", "sont", "pas", "incroyable", "histoire", "mais",
     }
-    # On prend la première phrase pour cibler le sujet principal
+    compound_second = {
+        "hole", "holes", "age", "wall", "sea", "ocean", "war", "star",
+        "stars", "system", "moon", "planet", "bear", "shark", "whale",
+        "spider", "snake", "bird", "fish", "tree", "flower", "fruit",
+    }
+
     first_sentence = re.split(r"[.!?]", text)[0]
     words = re.findall(r"[a-zà-ÿ0-9]+", first_sentence.lower())
     keywords = [w for w in words if w not in stopwords and len(w) > 2]
@@ -85,8 +95,11 @@ def _clean_query(text: str) -> str:
     if not keywords:
         return text.strip()[:30] or "science"
 
-    main = _singularize(keywords[0])
-    return main
+    first = _singularize(keywords[0])
+    if len(keywords) >= 2 and _singularize(keywords[1]) in compound_second:
+        second = _singularize(keywords[1])
+        return f"{first} {second}"
+    return first
 
 
 def _download_image(url: str) -> Image.Image | None:
@@ -106,20 +119,70 @@ def _download_image(url: str) -> Image.Image | None:
         return None
 
 
+def _wikipedia_image(query: str) -> Image.Image | None:
+    """Image principale de l'article Wikipédia (ex: 'Banana' -> vraies bananes)."""
+    bad_name_words = (
+        "map", "flag", "logo", "icon", "seal", "coat_of_arms", "disambig",
+        "question", "edit", "ambox", "symbol", "emblem",
+    )
+    try:
+        candidates = [query.strip(), query.strip().title()]
+        # Essai 1 : titre exact
+        for title in dict.fromkeys(candidates):
+            t = urllib.parse.quote(title)
+            url = (
+                "https://en.wikipedia.org/w/api.php?action=query"
+                f"&titles={t}&prop=pageimages&pithumbsize=1200&format=json"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": "yt-machine/1.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            pages = list(data.get("query", {}).get("pages", {}).values())
+            for page in pages:
+                pname = str(page.get("pageimage", "")).lower()
+                thumb = (page.get("thumbnail") or {}).get("source")
+                if thumb and not any(b in pname for b in bad_name_words):
+                    img = _download_image(thumb)
+                    if img:
+                        print(f"[Visuals] Image Wikipédia trouvée pour {query!r} (page: {page.get('title')})")
+                        return img
+
+        # Essai 2 : recherche Wikipédia si le titre exact n'existe pas
+        q = urllib.parse.quote(query)
+        url = (
+            "https://en.wikipedia.org/w/api.php?action=query"
+            f"&generator=search&gsrsearch={q}&gsrlimit=1"
+            "&prop=pageimages&pithumbsize=1200&format=json"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "yt-machine/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        pages = list(data.get("query", {}).get("pages", {}).values())
+        for page in pages:
+            pname = str(page.get("pageimage", "")).lower()
+            thumb = (page.get("thumbnail") or {}).get("source")
+            if thumb and not any(b in pname for b in bad_name_words):
+                img = _download_image(thumb)
+                if img:
+                    print(f"[Visuals] Image Wikipédia (recherche) pour {query!r} (page: {page.get('title')})")
+                    return img
+    except Exception as e:
+        print(f"[Visuals] Wikipédia échoué ({e})")
+    return None
+
+
 def _pixabay_image(query: str) -> Image.Image | None:
-    """Photos réelles via Pixabay — priorité n°1."""
+    """Photos réelles via Pixabay — SANS mélange aléatoire, ordre de pertinence gardé."""
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
     if not api_key:
         print("[Visuals] PIXABAY_API_KEY absente.")
         return None
     try:
-        # Pas de filtre d'orientation strict pour ne pas rater le sujet,
-        # le recadrage 1080x1920 est fait proprement par ImageOps.fit.
         params = urllib.parse.urlencode({
             "key": api_key,
             "q": query,
             "image_type": "photo",
-            "per_page": 10,
+            "per_page": 5,
             "safesearch": "true",
         })
         req = urllib.request.Request(
@@ -133,14 +196,13 @@ def _pixabay_image(query: str) -> Image.Image | None:
             print(f"[Visuals] Pixabay : aucun résultat pour {query!r}")
             return None
 
-        # Mélange léger pour varier, mais privilégie les grandes images
-        random.shuffle(hits)
-        for h in hits[:5]:
+        # IMPORTANT : on garde l'ordre de pertinence de Pixabay (pas de shuffle)
+        for h in hits[:3]:
             img_url = h.get("largeImageURL") or h.get("webformatURL")
             if img_url:
                 img = _download_image(img_url)
                 if img:
-                    print(f"[Visuals] Image Pixabay trouvée pour {query!r}")
+                    print(f"[Visuals] Image Pixabay pertinente trouvée pour {query!r}")
                     return img
     except Exception as e:
         print(f"[Visuals] Pixabay échoué ({e})")
@@ -148,7 +210,7 @@ def _pixabay_image(query: str) -> Image.Image | None:
 
 
 def _wikimedia_image(query: str) -> Image.Image | None:
-    """Wikimedia Commons en secours — filtré pour exclure peintures/éventails/gravures."""
+    """Wikimedia Commons en dernier recours — filtré (pas de peintures/éventails)."""
     bad_words = (
         "fan", "painting", "drawing", "illustration", "herbarium",
         "botanical", "plate", "engraving", "lithograph", "sketch",
@@ -160,19 +222,17 @@ def _wikimedia_image(query: str) -> Image.Image | None:
         q = urllib.parse.quote(f"filetype:bitmap {query}")
         url = (
             "https://commons.wikimedia.org/w/api.php?action=query"
-            f"&generator=search&gsrsearch={q}&gsrnamespace=6&gsrlimit=12"
+            f"&generator=search&gsrsearch={q}&gsrnamespace=6&gsrlimit=10"
             "&prop=imageinfo&iiprop=url&iiurlwidth=1080&format=json"
         )
         req = urllib.request.Request(url, headers={"User-Agent": "yt-machine/1.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         pages = list(data.get("query", {}).get("pages", {}).values())
-        random.shuffle(pages)
         for page in pages:
             title = str(page.get("title", "")).lower()
             if any(b in title for b in bad_words):
                 continue
-            # Privilégier les vraies photos (jpg/jpeg) plutôt que les SVG/PNG dessins
             if not title.endswith((".jpg", ".jpeg", ".webp")):
                 continue
             info = page.get("imageinfo", [{}])[0]
@@ -214,10 +274,15 @@ def render_background(cfg: dict, out: Path, seed: int = 0, topic: str | None = N
     query = _clean_query(str(topic or cfg.get("topic") or cfg.get("title") or "science"))
     print(f"[Visuals] Recherche image pour : {query!r}")
 
-    # 1) Pixabay (photos réelles) -> 2) Wikimedia filtré -> 3) dégradé
-    img = _pixabay_image(query) or _wikimedia_image(query) or _fallback_gradient(cfg)
+    # 1) Wikipédia (exact) -> 2) Pixabay (ordre pertinent) -> 3) Wikimedia filtré -> 4) dégradé
+    img = (
+        _wikipedia_image(query)
+        or _pixabay_image(query)
+        or _wikimedia_image(query)
+        or _fallback_gradient(cfg)
+    )
 
-    # Léger contraste pour un rendu propre
+    # Léger contraste
     img = ImageEnhance.Contrast(img).enhance(1.05).convert("RGBA")
 
     # Dégradé sombre uniquement dans la moitié basse pour la lisibilité des sous-titres
