@@ -19,25 +19,60 @@ from src import assemble, captions, history, metadata, music, scriptwriter, tts,
 from src.config import font_path, load_channel, work_dir
 from src.utils import is_dry_run, log, step
 
-# Mots trop vagues ou accrocheurs à ignorer dans la recherche d'image
 STOP_TITLE_WORDS = {
     "the", "of", "in", "to", "a", "an", "and", "for", "with", "on", "is", "are",
     "this", "that", "you", "your", "will", "never", "believe", "mind", "blowing",
     "shocking", "secret", "secrets", "fact", "facts", "did", "know", "shorts",
     "le", "la", "les", "un", "une", "des", "de", "du", "et", "en", "ce", "cette",
-    "qui", "que", "quoi", "dont", "est", "sont", "incroyable", "secret", "histoire",
+    "qui", "que", "quoi", "dont", "est", "sont", "incroyable", "histoire",
 }
+
+
+def _pick_sources(script: dict) -> list[str]:
+    """Choisit 2 sources scientifiques fiables adaptées au sujet (sans URL)."""
+    # 1) Si la banque de scripts fournit déjà des sources, on les utilise
+    raw = script.get("sources") or script.get("references")
+    if isinstance(raw, (list, tuple)) and len(raw) >= 1:
+        cleaned = [str(s).strip()[:24] for s in raw if str(s).strip()]
+        if len(cleaned) >= 2:
+            return cleaned[:2]
+        if len(cleaned) == 1:
+            return [cleaned[0], "Nature"]
+
+    # 2) Sinon, détection automatique par thème
+    full_text = " ".join([
+        str(script.get("title", "")),
+        str(script.get("hook", "")),
+        " ".join(script.get("scenes", [])),
+    ]).lower()
+
+    rules = [
+        (("space", "planet", "moon", "sun", "star", "galaxy", "mars", "orbit", "black hole", "cosmos"),
+         ["NASA", "ESA"]),
+        (("ocean", "sea", "volcano", "earth", "climate", "weather", "mountain", "river", "glacier"),
+         ["National Geographic", "USGS"]),
+        (("ancient", "rome", "egypt", "war", "king", "queen", "pyramid", "century", "empire", "history"),
+         ["Britannica", "Smithsonian"]),
+        (("banana", "berry", "fruit", "animal", "octopus", "shark", "whale", "bird", "insect", "plant", "tree", "cell", "dna", "heart", "brain", "human", "body", "species"),
+         ["Nature", "Smithsonian"]),
+        (("atom", "light", "water", "gravity", "quantum", "energy", "electric", "magnet", "sound", "heat"),
+         ["Science.org", "Nature"]),
+    ]
+
+    for keywords, pair in rules:
+        if any(k in full_text for k in keywords):
+            return pair
+
+    return ["Nature", "Science.org"]
 
 
 def _search_query_from_script(script: dict) -> str:
     """Extrait une requête courte et propre pour la recherche d'image."""
-    # 1) Si le script contient déjà un champ dédié, l'utiliser en priorité
     for key in ("search_query", "image_query", "topic", "subject"):
         val = script.get(key)
         if isinstance(val, str) and val.strip():
             return val.strip()[:50]
 
-    # 2) Sinon, nettoyer le titre
     raw = str(script.get("title", "")).lower()
     words = re.findall(r"[a-zà-ÿ0-9]+", raw)
     keywords = [w for w in words if w not in STOP_TITLE_WORDS and len(w) > 2]
@@ -61,6 +96,11 @@ def run() -> dict:
         log(f"   topic: {script['title']}  [{script['topic_id']}]")
         log(f"   cycle: {history.current_cycle()} | used before: "
             f"{len(history.used_ids())}")
+
+    # Détermine les 2 sources fiables à afficher sur la vidéo
+    picked_sources = _pick_sources(script)
+    cfg["_display_sources"] = picked_sources
+    log(f"   sources affichées : {' / '.join(picked_sources)}")
 
     text = tts.voiceover_text(script)
     with step("tts", "Synthesize neural voiceover (Edge-TTS, free)"):
@@ -105,6 +145,11 @@ def run() -> dict:
         log(f"   ✓ {video}")
 
     meta = metadata.build_metadata(cfg, script, rng)
+    # Ajoute les sources aussi dans la description YouTube (texte simple)
+    sources_line = f"Sources: {' & '.join(picked_sources)}"
+    if "description" in meta and isinstance(meta["description"], str):
+        if "Sources:" not in meta["description"]:
+            meta["description"] = f"{meta['description']}\n\n{sources_line}"
     log(f"\n📝  title: {meta['title']}")
 
     video_id = None
