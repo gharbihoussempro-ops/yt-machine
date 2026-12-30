@@ -1,8 +1,8 @@
-edge-tts>=7.0.0            # free neural voice (no API key)
-google-api-python-client>=2.100.0   # YouTube Data API v3 upload
+edge-tts>=7.0.0                    # free neural voice (no API key)
+google-api-python-client>=2.100.0  # YouTube Data API v3 upload
 google-auth>=2.23.0
-Pillow>=10.0.0             # visuals
-numpy>=1.26.0              # synthesized music (local, copyright-free)
-imageio-ffmpeg>=0.5.1      # bundled ffmpeg binary (render + mux)
+Pillow>=10.0.0                     # visuals
+numpy>=1.26.0                      # synthesized music (local, copyright-free)
+imageio-ffmpeg>=0.5.1              # bundled ffmpeg binary (render + mux)
 PyYAML>=6.0
 requests>=2.31.0
