@@ -141,7 +141,7 @@ def run() -> dict:
     with step("assemble", "Assemble final video (ffmpeg)"):
         video = assemble.render(str(bg), str(hook), pngs, times,
                                 voice_path, mus, str(work / "video.mp4"),
-                                duration + 0.3, work)
+                                duration + 0.5, work)
         log(f"   ✓ {video}")
 
     meta = metadata.build_metadata(cfg, script, rng)
