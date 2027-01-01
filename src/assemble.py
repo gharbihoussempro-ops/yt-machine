@@ -64,15 +64,20 @@ def render(background: str, hook_png: str | None, caption_pngs: list[str],
     ovl_list = build_overlay_track(hook_png, caption_pngs, caption_times,
                                    duration, Path(work_dir))
 
+    # Zoom aller-retour (sinus) : commence à 1.00, zoome à 1.12 au milieu,
+    # puis revient à 1.00 sur la dernière image => boucle visuelle invisible.
     vf = (f"scale={int(W * 1.5)}:{int(H * 1.5)},"
-          f"zoompan=z='1+({zoom}-1)*on/{frames}':d={frames}:"
+          f"zoompan=z='1+({zoom}-1)*sin(PI*on/{frames})':d={frames}:"
           f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
           f"s={W}x{H}:fps={FPS}[bg];"
           f"[1:v]fps={FPS},format=rgba[ovl];"
           f"[bg][ovl]overlay=0:0,format=yuv420p[vout]")
-    afilter = ("[3:a]volume=0.16,afade=t=in:d=1.5[m];"
-               f"[2:a][m]amix=inputs=2:duration=first:dropout_transition=3,"
-               f"afade=t=out:st={max(0.0, duration - 1.2):.2f}:d=1.2[aout]")
+
+    # Entrée rapide (0.4s) et sortie très courte (0.25s) pour enchaîner
+    # immédiatement sur le début sans blanc sonore.
+    afilter = ("[3:a]volume=0.16,afade=t=in:d=0.4[m];"
+               f"[2:a][m]amix=inputs=2:duration=first:dropout_transition=2,"
+               f"afade=t=out:st={max(0.0, duration - 0.25):.2f}:d=0.25[aout]")
 
     cmd = [ffmpeg_exe(), "-y", "-nostdin",
            "-i", background,
