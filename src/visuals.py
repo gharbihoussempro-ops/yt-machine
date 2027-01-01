@@ -436,18 +436,16 @@ def render_caption(cfg: dict, text: str, out: Path, from_config) -> Path:
 
     img.save(out)
     return out
-
-
 def render_hook_title(cfg: dict, title: str, out: Path, from_config) -> Path:
-    """Titre du haut : max 2 lignes, contour net noir, taille auto-ajustée."""
+    """Bandeau HOOK très contrasté affiché plein centre-haut dès 0.00s."""
     font_path, base_size = from_config
     clean = _clean_text(title).upper()
     pal = cfg["palette"]
-    max_w = W - 120
-    size = max(34, int(base_size * 0.78))
+    max_w = W - 140
+    size = max(44, int(base_size * 0.90))
 
     dummy = ImageDraw.Draw(Image.new("RGBA", (W, H)))
-    while size > 34:
+    while size > 40:
         font = _load_font(font_path, size)
         lines = _wrap(dummy, clean, font, max_w)
         if len(lines) <= 2:
@@ -459,9 +457,30 @@ def render_hook_title(cfg: dict, title: str, out: Path, from_config) -> Path:
     d = ImageDraw.Draw(img)
 
     line_h = int(size * 1.15)
-    y = int(H * 0.11)
-    stroke_w = max(3, size // 12)
+    total_h = line_h * len(lines)
+    pad_x, pad_y = 36, 24
+    max_line_w = max((d.textlength(l, font=font) for l in lines), default=0)
 
+    box_w = int(max_line_w) + pad_x * 2
+    box_h = total_h + pad_y * 2
+    cx = W // 2
+    cy = int(H * 0.20)
+    x0 = cx - box_w // 2
+    y0 = cy - box_h // 2
+    x1 = x0 + box_w
+    y1 = y0 + box_h
+
+    d.rounded_rectangle([x0 + 4, y0 + 6, x1 + 4, y1 + 6], radius=24, fill=(0, 0, 0, 150))
+    d.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=24,
+        fill=(0, 0, 0, 220),
+        outline=_hex2rgb(pal["accent"]) + (255,),
+        width=5,
+    )
+
+    y = y0 + pad_y
+    stroke_w = max(2, size // 14)
     for line in lines:
         x = (W - d.textlength(line, font=font)) // 2
         d.text(
@@ -476,3 +495,4 @@ def render_hook_title(cfg: dict, title: str, out: Path, from_config) -> Path:
 
     img.save(out)
     return out
+
