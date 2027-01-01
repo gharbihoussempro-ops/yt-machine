@@ -104,12 +104,7 @@ def build_chunks(
     return merged
 
 
-def total_duration(chunks: list[dict], tail: float = 0.6) -> float:
+def total_duration(chunks: list[dict], tail: float = 0.12) -> float:
     if not chunks:
         return 5.0
     return float(chunks[-1]["end"]) + tail
-
-
-def estimate(text: str, wps: float = 2.6) -> float:
-    """Rough duration estimate (used before TTS runs)."""
-    return max(4.0, len(text.split()) / wps + 1.0)
