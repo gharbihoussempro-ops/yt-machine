@@ -4,7 +4,6 @@ from __future__ import annotations
 import random
 import re
 
-# Motifs courts : le sujet reste toujours en tête et lisible sur mobile
 TITLE_PATTERNS = [
     "{title} #shorts",
     "{title} 🤯 #shorts",
@@ -24,9 +23,7 @@ STOPWORDS = {
 
 
 def _clean_title(raw: str, max_base_len: int = 48) -> str:
-    """Nettoie le titre pour qu'il tienne sans être coupé sur Shorts."""
     t = re.sub(r"\s+", " ", raw).strip()
-    # Enlève les points/points d'exclamation en trop à la fin
     t = t.rstrip(".!? ")
     if len(t) > max_base_len:
         t = t[:max_base_len].rsplit(" ", 1)[0].rstrip(" ,:;—-")
@@ -34,7 +31,6 @@ def _clean_title(raw: str, max_base_len: int = 48) -> str:
 
 
 def _extract_tags(script: dict, cfg: dict) -> list[str]:
-    """Génère jusqu'à 20 tags propres et utiles pour la recherche."""
     raw_text = f"{script.get('title', '')} {script.get('hook', '')}"
     words = re.findall(r"[a-zA-ZÀ-ÿ0-9]+", raw_text.lower())
     clean_words = [
@@ -42,7 +38,6 @@ def _extract_tags(script: dict, cfg: dict) -> list[str]:
         if len(w) > 3 and w not in STOPWORDS
     ]
 
-    # Déduplique tout en gardant l'ordre
     keywords = list(dict.fromkeys(clean_words))[:10]
 
     niche = cfg.get("niche", "facts")
@@ -52,17 +47,14 @@ def _extract_tags(script: dict, cfg: dict) -> list[str]:
     ]
 
     all_tags = keywords + defaults
-    # Déduplique final et limite à 20 tags (limite sûre pour l'API YouTube)
     return list(dict.fromkeys(all_tags))[:20]
 
 
 def build_metadata(cfg: dict, script: dict, rng: random.Random) -> dict:
-    # 1) Titre optimisé
     base_title = _clean_title(script["title"], max_base_len=46)
     pattern = rng.choice(TITLE_PATTERNS)
     title = pattern.format(title=base_title)[:65]
 
-    # 2) Hashtags : max 4 (dont #shorts) pour éviter le spam
     cfg_tags = cfg.get("hashtags", ["#shorts", "#facts", "#didyouknow"])
     short_tag = "#shorts"
     chosen_tags = [short_tag]
@@ -72,7 +64,6 @@ def build_metadata(cfg: dict, script: dict, rng: random.Random) -> dict:
             chosen_tags.append(h_clean)
     hashtags_line = " ".join(chosen_tags)
 
-    # 3) Description propre (les sources sont ajoutées automatiquement après par main.py)
     hook_text = re.sub(r"\s+", " ", script.get("hook", "")).strip()
     cta = cfg.get("description_cta", "Follow for a daily fact!").strip()
     question = cfg.get("engagement_question", "").strip()
@@ -80,10 +71,22 @@ def build_metadata(cfg: dict, script: dict, rng: random.Random) -> dict:
     desc_parts = [hook_text]
     if question:
         desc_parts.append(question)
+
+    # ── Bloc affiliation Amazon (lien + mention légale obligatoire en anglais) ──
+    aff_link = str(cfg.get("affiliate_link", "")).strip()
+    disclosure = str(
+        cfg.get(
+            "affiliate_disclosure",
+            "As an Amazon Associate, I earn from qualifying purchases.",
+        )
+    ).strip()
+
+    if aff_link and "TON_LIEN_ICI" not in aff_link:
+        desc_parts.append(f"📚 Recommended read: {aff_link}\n{disclosure}")
+
     desc_parts.append(f"{cta}\n\n{hashtags_line}")
     description = "\n\n".join(p for p in desc_parts if p)[:4800]
 
-    # 4) Tags
     tags = _extract_tags(script, cfg)
 
     return {
